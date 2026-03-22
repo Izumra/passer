@@ -1,0 +1,23 @@
+syntax = "proto3";
+
+package passer;
+
+import "google/protobuf/empty.proto";
+
+option go_package = "example.com/passer;passer";
+
+service Passer {
+  rpc SendHomeFilesChanges(stream FileChanges) returns (google.protobuf.Empty);
+  rpc BufferChanges(stream State) returns (stream State);
+}
+
+message FileChanges {
+  string mashine = 1;
+  string file = 2;
+  bytes data = 3;
+}
+
+message State {
+  string mashine = 1;
+  bytes data = 2;
+}

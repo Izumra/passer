@@ -1,0 +1,108 @@
+package server
+
+import (
+	"errors"
+	"io"
+	"log"
+
+	"example.com/passer/example.com/passer"
+	"example.com/passer/server/service/buffer"
+	"google.golang.org/grpc"
+	"google.golang.org/protobuf/types/known/emptypb"
+)
+
+type Action struct {
+	Action string
+	Data   []byte
+}
+
+type BufferManager interface {
+	UpdateBuffer(mashine string, data []byte)
+	SubscribeUpdates(mashine string) (<-chan buffer.Buffer, error)
+	CurrentBufferState(mashine string) (buffer.Buffer, error)
+}
+
+type FileCodesManager interface {
+	UpdateFile(mashine string, file string, data []byte)
+}
+
+type Handler struct {
+	passer.UnimplementedPasserServer
+	buffersService   BufferManager
+	fileCodesService FileCodesManager
+}
+
+func RegServerHandlers(server *grpc.Server, bm BufferManager, fcm FileCodesManager) {
+	passer.RegisterPasserServer(server, &Handler{
+		buffersService:   bm,
+		fileCodesService: fcm,
+	})
+}
+
+func (h *Handler) BufferChanges(stream passer.Passer_BufferChangesServer) error {
+	mashine := ""
+
+	for {
+		mes, err := stream.Recv()
+		if err == io.EOF {
+			log.Println("Client closed send stream")
+			return nil
+		}
+		if err != nil {
+			log.Printf("Error receiving message: %v", err)
+			return err
+		}
+
+		h.buffersService.UpdateBuffer(mes.Mashine, mes.Data)
+
+		if mashine == "" {
+			mashine = mes.Mashine
+			updates, err := h.buffersService.SubscribeUpdates(mashine)
+			if err != nil {
+				log.Printf("Error subscribing to updates: %v", err)
+				mashine = ""
+				continue
+			}
+
+			// Send the current buffer right away, so late-joining clients
+			// immediately reflect the latest server state.
+			if current, err := h.buffersService.CurrentBufferState(mashine); err == nil {
+				_ = stream.Send(&passer.State{
+					Mashine: mashine,
+					Data:    current.Data,
+				})
+			} else if !errors.Is(err, buffer.ErrMashineBufferLeer) {
+				log.Printf("Error reading current buffer: %v", err)
+			}
+
+			go func() {
+				for data := range updates {
+					sendedData := &passer.State{
+						Mashine: mashine,
+						Data:    data.Data,
+					}
+					err := stream.Send(sendedData)
+					if err != nil {
+						log.Printf("Error while sending clipboard data to user: %v", err)
+					}
+				}
+			}()
+		}
+	}
+}
+
+func (h *Handler) SendHomeFilesChanges(stream passer.Passer_SendHomeFilesChangesServer) error {
+	for {
+		mes, err := stream.Recv()
+		if err == io.EOF {
+			log.Println("Client closed send stream")
+			return stream.SendAndClose(&emptypb.Empty{})
+		}
+		if err != nil {
+			log.Printf("Error receiving message: %v", err)
+			return err
+		}
+
+		h.fileCodesService.UpdateFile(mes.Mashine, mes.File, mes.Data)
+	}
+}
