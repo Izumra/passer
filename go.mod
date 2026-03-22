@@ -6,7 +6,7 @@ require (
 	github.com/sgtdi/fswatcher v1.2.0
 	github.com/teris-io/shortid v0.0.0-20220617161101-71ec9f2aa569
 	golang.design/x/clipboard v0.7.1
-	google.golang.org/grpc v1.79.2
+	google.golang.org/grpc v1.79.3
 	google.golang.org/protobuf v1.36.11
 )
 
