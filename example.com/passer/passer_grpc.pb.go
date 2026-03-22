@@ -23,6 +23,7 @@ const (
 	Passer_SendHomeFilesChanges_FullMethodName = "/passer.Passer/SendHomeFilesChanges"
 	Passer_BufferChanges_FullMethodName        = "/passer.Passer/BufferChanges"
 	Passer_GetMachines_FullMethodName          = "/passer.Passer/GetMachines"
+	Passer_ClientShutdownWatch_FullMethodName  = "/passer.Passer/ClientShutdownWatch"
 )
 
 // PasserClient is the client API for Passer service.
@@ -32,6 +33,8 @@ type PasserClient interface {
 	SendHomeFilesChanges(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[FileChanges, emptypb.Empty], error)
 	BufferChanges(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[State, State], error)
 	GetMachines(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*MachinesList, error)
+	// Client opens this stream; server sends one Empty when admin requests shutdown.
+	ClientShutdownWatch(ctx context.Context, in *ShutdownWatchRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[emptypb.Empty], error)
 }
 
 type passerClient struct {
@@ -78,6 +81,25 @@ func (c *passerClient) GetMachines(ctx context.Context, in *emptypb.Empty, opts 
 	return out, nil
 }
 
+func (c *passerClient) ClientShutdownWatch(ctx context.Context, in *ShutdownWatchRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[emptypb.Empty], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Passer_ServiceDesc.Streams[2], Passer_ClientShutdownWatch_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ShutdownWatchRequest, emptypb.Empty]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Passer_ClientShutdownWatchClient = grpc.ServerStreamingClient[emptypb.Empty]
+
 // PasserServer is the server API for Passer service.
 // All implementations must embed UnimplementedPasserServer
 // for forward compatibility.
@@ -85,6 +107,8 @@ type PasserServer interface {
 	SendHomeFilesChanges(grpc.ClientStreamingServer[FileChanges, emptypb.Empty]) error
 	BufferChanges(grpc.BidiStreamingServer[State, State]) error
 	GetMachines(context.Context, *emptypb.Empty) (*MachinesList, error)
+	// Client opens this stream; server sends one Empty when admin requests shutdown.
+	ClientShutdownWatch(*ShutdownWatchRequest, grpc.ServerStreamingServer[emptypb.Empty]) error
 	mustEmbedUnimplementedPasserServer()
 }
 
@@ -103,6 +127,9 @@ func (UnimplementedPasserServer) BufferChanges(grpc.BidiStreamingServer[State, S
 }
 func (UnimplementedPasserServer) GetMachines(context.Context, *emptypb.Empty) (*MachinesList, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetMachines not implemented")
+}
+func (UnimplementedPasserServer) ClientShutdownWatch(*ShutdownWatchRequest, grpc.ServerStreamingServer[emptypb.Empty]) error {
+	return status.Errorf(codes.Unimplemented, "method ClientShutdownWatch not implemented")
 }
 func (UnimplementedPasserServer) mustEmbedUnimplementedPasserServer() {}
 func (UnimplementedPasserServer) testEmbeddedByValue()                {}
@@ -157,6 +184,17 @@ func _Passer_GetMachines_Handler(srv interface{}, ctx context.Context, dec func(
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Passer_ClientShutdownWatch_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(ShutdownWatchRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(PasserServer).ClientShutdownWatch(m, &grpc.GenericServerStream[ShutdownWatchRequest, emptypb.Empty]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Passer_ClientShutdownWatchServer = grpc.ServerStreamingServer[emptypb.Empty]
+
 // Passer_ServiceDesc is the grpc.ServiceDesc for Passer service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -180,6 +218,11 @@ var Passer_ServiceDesc = grpc.ServiceDesc{
 			Handler:       _Passer_BufferChanges_Handler,
 			ServerStreams: true,
 			ClientStreams: true,
+		},
+		{
+			StreamName:    "ClientShutdownWatch",
+			Handler:       _Passer_ClientShutdownWatch_Handler,
+			ServerStreams: true,
 		},
 	},
 	Metadata: "passer.proto",

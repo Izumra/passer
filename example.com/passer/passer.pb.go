@@ -178,6 +178,50 @@ func (x *MachinesList) GetMachines() []string {
 	return nil
 }
 
+type ShutdownWatchRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Mashine       string                 `protobuf:"bytes,1,opt,name=mashine,proto3" json:"mashine,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ShutdownWatchRequest) Reset() {
+	*x = ShutdownWatchRequest{}
+	mi := &file_passer_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ShutdownWatchRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ShutdownWatchRequest) ProtoMessage() {}
+
+func (x *ShutdownWatchRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_passer_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ShutdownWatchRequest.ProtoReflect.Descriptor instead.
+func (*ShutdownWatchRequest) Descriptor() ([]byte, []int) {
+	return file_passer_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *ShutdownWatchRequest) GetMashine() string {
+	if x != nil {
+		return x.Mashine
+	}
+	return ""
+}
+
 var File_passer_proto protoreflect.FileDescriptor
 
 const file_passer_proto_rawDesc = "" +
@@ -191,11 +235,14 @@ const file_passer_proto_rawDesc = "" +
 	"\amashine\x18\x01 \x01(\tR\amashine\x12\x12\n" +
 	"\x04data\x18\x02 \x01(\fR\x04data\"*\n" +
 	"\fMachinesList\x12\x1a\n" +
-	"\bmachines\x18\x01 \x03(\tR\bmachines2\xbf\x01\n" +
+	"\bmachines\x18\x01 \x03(\tR\bmachines\"0\n" +
+	"\x14ShutdownWatchRequest\x12\x18\n" +
+	"\amashine\x18\x01 \x01(\tR\amashine2\x8e\x02\n" +
 	"\x06Passer\x12E\n" +
 	"\x14SendHomeFilesChanges\x12\x13.passer.FileChanges\x1a\x16.google.protobuf.Empty(\x01\x121\n" +
 	"\rBufferChanges\x12\r.passer.State\x1a\r.passer.State(\x010\x01\x12;\n" +
-	"\vGetMachines\x12\x16.google.protobuf.Empty\x1a\x14.passer.MachinesListB\x1bZ\x19example.com/passer;passerb\x06proto3"
+	"\vGetMachines\x12\x16.google.protobuf.Empty\x1a\x14.passer.MachinesList\x12M\n" +
+	"\x13ClientShutdownWatch\x12\x1c.passer.ShutdownWatchRequest\x1a\x16.google.protobuf.Empty0\x01B\x1bZ\x19example.com/passer;passerb\x06proto3"
 
 var (
 	file_passer_proto_rawDescOnce sync.Once
@@ -209,22 +256,25 @@ func file_passer_proto_rawDescGZIP() []byte {
 	return file_passer_proto_rawDescData
 }
 
-var file_passer_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_passer_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_passer_proto_goTypes = []any{
-	(*FileChanges)(nil),   // 0: passer.FileChanges
-	(*State)(nil),         // 1: passer.State
-	(*MachinesList)(nil),  // 2: passer.MachinesList
-	(*emptypb.Empty)(nil), // 3: google.protobuf.Empty
+	(*FileChanges)(nil),          // 0: passer.FileChanges
+	(*State)(nil),                // 1: passer.State
+	(*MachinesList)(nil),         // 2: passer.MachinesList
+	(*ShutdownWatchRequest)(nil), // 3: passer.ShutdownWatchRequest
+	(*emptypb.Empty)(nil),        // 4: google.protobuf.Empty
 }
 var file_passer_proto_depIdxs = []int32{
 	0, // 0: passer.Passer.SendHomeFilesChanges:input_type -> passer.FileChanges
 	1, // 1: passer.Passer.BufferChanges:input_type -> passer.State
-	3, // 2: passer.Passer.GetMachines:input_type -> google.protobuf.Empty
-	3, // 3: passer.Passer.SendHomeFilesChanges:output_type -> google.protobuf.Empty
-	1, // 4: passer.Passer.BufferChanges:output_type -> passer.State
-	2, // 5: passer.Passer.GetMachines:output_type -> passer.MachinesList
-	3, // [3:6] is the sub-list for method output_type
-	0, // [0:3] is the sub-list for method input_type
+	4, // 2: passer.Passer.GetMachines:input_type -> google.protobuf.Empty
+	3, // 3: passer.Passer.ClientShutdownWatch:input_type -> passer.ShutdownWatchRequest
+	4, // 4: passer.Passer.SendHomeFilesChanges:output_type -> google.protobuf.Empty
+	1, // 5: passer.Passer.BufferChanges:output_type -> passer.State
+	2, // 6: passer.Passer.GetMachines:output_type -> passer.MachinesList
+	4, // 7: passer.Passer.ClientShutdownWatch:output_type -> google.protobuf.Empty
+	4, // [4:8] is the sub-list for method output_type
+	0, // [0:4] is the sub-list for method input_type
 	0, // [0:0] is the sub-list for extension type_name
 	0, // [0:0] is the sub-list for extension extendee
 	0, // [0:0] is the sub-list for field type_name
@@ -241,7 +291,7 @@ func file_passer_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_passer_proto_rawDesc), len(file_passer_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   3,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

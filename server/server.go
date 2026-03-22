@@ -1,12 +1,14 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log"
 
 	"example.com/passer/example.com/passer"
 	"example.com/passer/server/service/buffer"
+	"example.com/passer/server/service/shutdown"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/emptypb"
 )
@@ -20,23 +22,53 @@ type BufferManager interface {
 	UpdateBuffer(mashine string, data []byte)
 	SubscribeUpdates(mashine string) (<-chan buffer.Buffer, error)
 	CurrentBufferState(mashine string) (buffer.Buffer, error)
+	GetMashines() []string
 }
 
 type FileCodesManager interface {
 	UpdateFile(mashine string, file string, data []byte)
+	GetMashines() []string
 }
 
 type Handler struct {
 	passer.UnimplementedPasserServer
 	buffersService   BufferManager
 	fileCodesService FileCodesManager
+	shutdownSvc      *shutdown.Service
 }
 
-func RegServerHandlers(server *grpc.Server, bm BufferManager, fcm FileCodesManager) {
+func RegServerHandlers(server *grpc.Server, bm BufferManager, fcm FileCodesManager, sd *shutdown.Service) {
 	passer.RegisterPasserServer(server, &Handler{
 		buffersService:   bm,
 		fileCodesService: fcm,
+		shutdownSvc:      sd,
 	})
+}
+
+func (h *Handler) GetMachines(_ context.Context, _ *emptypb.Empty) (*passer.MachinesList, error) {
+	set := make(map[string]struct{})
+	for _, m := range h.buffersService.GetMashines() {
+		set[m] = struct{}{}
+	}
+	for _, m := range h.fileCodesService.GetMashines() {
+		set[m] = struct{}{}
+	}
+	out := make([]string, 0, len(set))
+	for m := range set {
+		out = append(out, m)
+	}
+	return &passer.MachinesList{Machines: out}, nil
+}
+
+func (h *Handler) ClientShutdownWatch(req *passer.ShutdownWatchRequest, stream passer.Passer_ClientShutdownWatchServer) error {
+	ch := h.shutdownSvc.Subscribe(req.Mashine)
+	defer h.shutdownSvc.Unsubscribe(req.Mashine, ch)
+	select {
+	case <-stream.Context().Done():
+		return nil
+	case <-ch:
+		return stream.Send(&emptypb.Empty{})
+	}
 }
 
 func (h *Handler) BufferChanges(stream passer.Passer_BufferChangesServer) error {
@@ -64,8 +96,6 @@ func (h *Handler) BufferChanges(stream passer.Passer_BufferChangesServer) error 
 				continue
 			}
 
-			// Send the current buffer right away, so late-joining clients
-			// immediately reflect the latest server state.
 			if current, err := h.buffersService.CurrentBufferState(mashine); err == nil {
 				_ = stream.Send(&passer.State{
 					Mashine: mashine,

@@ -9,6 +9,8 @@ option go_package = "example.com/passer;passer";
 service Passer {
   rpc SendHomeFilesChanges(stream FileChanges) returns (google.protobuf.Empty);
   rpc BufferChanges(stream State) returns (stream State);
+  rpc GetMachines(google.protobuf.Empty) returns (MachinesList);
+  rpc ClientShutdownWatch(ShutdownWatchRequest) returns (stream google.protobuf.Empty);
 }
 
 message FileChanges {
@@ -20,4 +22,12 @@ message FileChanges {
 message State {
   string mashine = 1;
   bytes data = 2;
+}
+
+message MachinesList {
+  repeated string machines = 1;
+}
+
+message ShutdownWatchRequest {
+  string mashine = 1;
 }

@@ -16,6 +16,7 @@ import (
 	"example.com/passer/server/web"
 	"example.com/passer/server/service/buffer"
 	filechanges "example.com/passer/server/service/file_changes"
+	"example.com/passer/server/service/shutdown"
 	"google.golang.org/grpc"
 )
 
@@ -32,7 +33,8 @@ func main() {
 
 	bm := buffer.New(ctx)
 	fcm := filechanges.New(ctx)
-	server.RegServerHandlers(s, bm, fcm)
+	sd := shutdown.New()
+	server.RegServerHandlers(s, bm, fcm, sd)
 
 	log.Println("Server is running on :5001")
 
@@ -43,7 +45,7 @@ func main() {
 
 	httpServer := &http.Server{
 		Addr:    webAddr,
-		Handler: web.NewMux(bm, fcm),
+		Handler: web.NewMux(bm, fcm, sd),
 	}
 
 	go func() {
