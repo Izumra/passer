@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"log"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -17,6 +18,27 @@ import (
 	"golang.design/x/hotkey"
 	"golang.design/x/hotkey/mainthread"
 )
+
+var (
+	monMu      sync.Mutex
+	monRunning bool
+	monCancel  context.CancelFunc = func() {}
+	monWg      sync.WaitGroup
+)
+
+func stopMonitoring() {
+	monMu.Lock()
+	if !monRunning {
+		monMu.Unlock()
+		log.Println("Мониторинг уже остановлен")
+		return
+	}
+	monCancel()
+	monRunning = false
+	monMu.Unlock()
+	monWg.Wait()
+	log.Println("Мониторинг буфера и файлов выключен")
+}
 
 func MonitorKeyboards() {
 	logger := logger.SetupLogger(logger.LocalEnv)
@@ -78,13 +100,6 @@ func MonitorKeyboards() {
 		return
 	}
 
-	var (
-		monMu      sync.Mutex
-		monRunning bool
-		monCancel  context.CancelFunc = func() {}
-		monWg      sync.WaitGroup
-	)
-
 	startMonitoring := func() {
 		monMu.Lock()
 		if monRunning {
@@ -109,20 +124,6 @@ func MonitorKeyboards() {
 		logger.Info("Мониторинг буфера и файлов включён")
 	}
 
-	stopMonitoring := func() {
-		monMu.Lock()
-		if !monRunning {
-			monMu.Unlock()
-			logger.Info("Мониторинг уже остановлен")
-			return
-		}
-		monCancel()
-		monRunning = false
-		monMu.Unlock()
-		monWg.Wait()
-		logger.Info("Мониторинг буфера и файлов выключен")
-	}
-
 	go func() {
 		for {
 			select {
@@ -133,15 +134,15 @@ func MonitorKeyboards() {
 			}
 		}
 	}()
-
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	<-sigCh
-
-	stopMonitoring()
-	logger.Warn("ClipboardManager был остановлен")
 }
 
 func main() {
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+
 	mainthread.Init(MonitorKeyboards)
+
+	<-sigCh
+	stopMonitoring()
+	log.Println("ClipboardManager был остановлен")
 }
