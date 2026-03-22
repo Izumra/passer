@@ -116,3 +116,14 @@ func (s *Service) CurrentBufferState(mashine string) (Buffer, error) {
 
 	return buffer, nil
 }
+
+// RemoveMachine deletes stored buffer and closes subscriber channels (SSE / grpc fan-out ends).
+func (s *Service) RemoveMachine(mashine string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.mashinesBuffers, mashine)
+	for _, ch := range s.subscribersBuffers[mashine] {
+		close(ch)
+	}
+	delete(s.subscribersBuffers, mashine)
+}

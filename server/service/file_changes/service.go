@@ -104,6 +104,13 @@ func (s *Service) GetFileCode(mashine string, id string) ([]byte, error) {
 	return state.Data, nil
 }
 
+// RemoveMachine drops all cached files for a machine (client fully offline).
+func (s *Service) RemoveMachine(mashine string) {
+	s.mu.Lock()
+	delete(s.mashineFilesCodes, mashine)
+	s.mu.Unlock()
+}
+
 func (s *Service) UpdateFile(mashine string, file string, data []byte) {
 	s.mu.Lock()
 	files, ok := s.mashineFilesCodes[mashine]

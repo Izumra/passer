@@ -8,6 +8,7 @@ import (
 
 	"example.com/passer/example.com/passer"
 	"example.com/passer/server/service/buffer"
+	"example.com/passer/server/service/presence"
 	"example.com/passer/server/service/shutdown"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -35,29 +36,20 @@ type Handler struct {
 	buffersService   BufferManager
 	fileCodesService FileCodesManager
 	shutdownSvc      *shutdown.Service
+	presence         *presence.Service
 }
 
-func RegServerHandlers(server *grpc.Server, bm BufferManager, fcm FileCodesManager, sd *shutdown.Service) {
+func RegServerHandlers(server *grpc.Server, bm BufferManager, fcm FileCodesManager, sd *shutdown.Service, pr *presence.Service) {
 	passer.RegisterPasserServer(server, &Handler{
 		buffersService:   bm,
 		fileCodesService: fcm,
 		shutdownSvc:      sd,
+		presence:         pr,
 	})
 }
 
 func (h *Handler) GetMachines(_ context.Context, _ *emptypb.Empty) (*passer.MachinesList, error) {
-	set := make(map[string]struct{})
-	for _, m := range h.buffersService.GetMashines() {
-		set[m] = struct{}{}
-	}
-	for _, m := range h.fileCodesService.GetMashines() {
-		set[m] = struct{}{}
-	}
-	out := make([]string, 0, len(set))
-	for m := range set {
-		out = append(out, m)
-	}
-	return &passer.MachinesList{Machines: out}, nil
+	return &passer.MachinesList{Machines: h.presence.OnlineMachines()}, nil
 }
 
 func (h *Handler) ClientShutdownWatch(req *passer.ShutdownWatchRequest, stream passer.Passer_ClientShutdownWatchServer) error {
@@ -73,6 +65,11 @@ func (h *Handler) ClientShutdownWatch(req *passer.ShutdownWatchRequest, stream p
 
 func (h *Handler) BufferChanges(stream passer.Passer_BufferChangesServer) error {
 	mashine := ""
+	defer func() {
+		if mashine != "" {
+			h.presence.Disconnect(mashine)
+		}
+	}()
 
 	for {
 		mes, err := stream.Recv()
@@ -88,13 +85,14 @@ func (h *Handler) BufferChanges(stream passer.Passer_BufferChangesServer) error 
 		h.buffersService.UpdateBuffer(mes.Mashine, mes.Data)
 
 		if mashine == "" {
-			mashine = mes.Mashine
-			updates, err := h.buffersService.SubscribeUpdates(mashine)
+			m := mes.Mashine
+			updates, err := h.buffersService.SubscribeUpdates(m)
 			if err != nil {
 				log.Printf("Error subscribing to updates: %v", err)
-				mashine = ""
 				continue
 			}
+			mashine = m
+			h.presence.Connect(mashine)
 
 			if current, err := h.buffersService.CurrentBufferState(mashine); err == nil {
 				_ = stream.Send(&passer.State{
@@ -105,10 +103,10 @@ func (h *Handler) BufferChanges(stream passer.Passer_BufferChangesServer) error 
 				log.Printf("Error reading current buffer: %v", err)
 			}
 
-			go func() {
+			go func(m string, updates <-chan buffer.Buffer) {
 				for data := range updates {
 					sendedData := &passer.State{
-						Mashine: mashine,
+						Mashine: m,
 						Data:    data.Data,
 					}
 					err := stream.Send(sendedData)
@@ -116,12 +114,18 @@ func (h *Handler) BufferChanges(stream passer.Passer_BufferChangesServer) error 
 						log.Printf("Error while sending clipboard data to user: %v", err)
 					}
 				}
-			}()
+			}(mashine, updates)
 		}
 	}
 }
 
 func (h *Handler) SendHomeFilesChanges(stream passer.Passer_SendHomeFilesChangesServer) error {
+	mashine := ""
+	defer func() {
+		if mashine != "" {
+			h.presence.Disconnect(mashine)
+		}
+	}()
 	for {
 		mes, err := stream.Recv()
 		if err == io.EOF {
@@ -131,6 +135,11 @@ func (h *Handler) SendHomeFilesChanges(stream passer.Passer_SendHomeFilesChanges
 		if err != nil {
 			log.Printf("Error receiving message: %v", err)
 			return err
+		}
+
+		if mashine == "" {
+			mashine = mes.Mashine
+			h.presence.Connect(mashine)
 		}
 
 		h.fileCodesService.UpdateFile(mes.Mashine, mes.File, mes.Data)
