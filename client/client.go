@@ -88,10 +88,55 @@ func (s *Service) signalBufferReconnect() {
 	}
 }
 
+const clipboardDebounce = 120 * time.Millisecond
+
+// debouncedClipboardFlush coalesces rapid clipboard notifications into one flush (full buffer read).
+func debouncedClipboardFlush(wctx context.Context, ch <-chan []byte) <-chan struct{} {
+	flush := make(chan struct{}, 1)
+	go func() {
+		var t *time.Timer
+		for {
+			select {
+			case <-wctx.Done():
+				if t != nil {
+					t.Stop()
+				}
+				return
+			case _, ok := <-ch:
+				if !ok {
+					if t != nil {
+						t.Stop()
+					}
+					return
+				}
+				if t != nil {
+					t.Stop()
+				}
+				t = time.AfterFunc(clipboardDebounce, func() {
+					select {
+					case flush <- struct{}{}:
+					default:
+					}
+				})
+			}
+		}
+	}()
+	return flush
+}
+
+func readClipboardText() []byte {
+	b := clipboard.Read(clipboard.FmtText)
+	if b == nil {
+		return []byte{}
+	}
+	return b
+}
+
 func (s *Service) ManageBuffer(ctx context.Context) {
 	watchCtx, watchCancel := context.WithCancel(ctx)
 	defer watchCancel()
 	clipboardChan := clipboard.Watch(watchCtx, clipboard.FmtText)
+	clipFlush := debouncedClipboardFlush(watchCtx, clipboardChan)
 	reconnectDelay := 2 * time.Second
 	var pendingClipboard []byte
 	var suppressNextMatch []byte
@@ -100,6 +145,7 @@ func (s *Service) ManageBuffer(ctx context.Context) {
 		watchCancel()
 		watchCtx, watchCancel = context.WithCancel(ctx)
 		clipboardChan = clipboard.Watch(watchCtx, clipboard.FmtText)
+		clipFlush = debouncedClipboardFlush(watchCtx, clipboardChan)
 	}
 
 	for {
@@ -110,8 +156,8 @@ func (s *Service) ManageBuffer(ctx context.Context) {
 		if server == nil {
 			s.logger.Warn("Connection with server not established, retrying...")
 			select {
-			case data := <-clipboardChan:
-				pendingClipboard = data
+			case <-clipFlush:
+				pendingClipboard = readClipboardText()
 			case <-time.After(reconnectDelay):
 			case <-ctx.Done():
 				return
@@ -125,8 +171,8 @@ func (s *Service) ManageBuffer(ctx context.Context) {
 			cancel()
 			s.logger.Warn("Not connected to stream clipboard data, retrying...", slog.Any("cause", err))
 			select {
-			case data := <-clipboardChan:
-				pendingClipboard = data
+			case <-clipFlush:
+				pendingClipboard = readClipboardText()
 			case <-time.After(reconnectDelay):
 			case <-ctx.Done():
 				return
@@ -137,7 +183,7 @@ func (s *Service) ManageBuffer(ctx context.Context) {
 		// Important: send initial state immediately so server knows machine id
 		// and can push incoming messages without waiting first local copy event.
 		if pendingClipboard == nil {
-			pendingClipboard = clipboard.Read(clipboard.FmtText)
+			pendingClipboard = readClipboardText()
 		}
 		if err := stream.Send(&passer.State{Mashine: s.machine, Data: pendingClipboard}); err != nil {
 			cancel()
@@ -164,7 +210,8 @@ func (s *Service) ManageBuffer(ctx context.Context) {
 
 		for {
 			select {
-			case data := <-clipboardChan:
+			case <-clipFlush:
+				data := readClipboardText()
 				if suppressNextMatch != nil && bytes.Equal(suppressNextMatch, data) {
 					s.logger.Info("Ignoring clipboard event from server write")
 					suppressNextMatch = nil
@@ -228,8 +275,8 @@ func (s *Service) ManageBuffer(ctx context.Context) {
 	RECONNECT:
 		restartClipboardWatch()
 		select {
-		case data := <-clipboardChan:
-			pendingClipboard = data
+		case <-clipFlush:
+			pendingClipboard = readClipboardText()
 		case <-s.bufferReconnectCh:
 		case <-time.After(reconnectDelay):
 		case <-ctx.Done():
