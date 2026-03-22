@@ -2,15 +2,16 @@ package main
 
 import (
 	"context"
-	"log"
 	"log/slog"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	"example.com/passer/client"
 	"example.com/passer/config"
 	"example.com/passer/connector"
+	"example.com/passer/locker"
 	"example.com/passer/logger"
 	"golang.design/x/clipboard"
 	"golang.design/x/hotkey"
@@ -20,6 +21,18 @@ import (
 func MonitorKeyboards() {
 	logger := logger.SetupLogger(logger.LocalEnv)
 	ctx := context.Background()
+
+	lockDir, err := os.Getwd()
+	if err != nil {
+		lockDir = "."
+	}
+	releaseLock, err := locker.AcquireSingleInstance(lockDir)
+	if err != nil {
+		logger.Error("Не удалось занять блокировку одного экземпляра", slog.Any("cause", err))
+		return
+	}
+	defer releaseLock()
+
 	cfg, err := config.LoadOrCreateConfig()
 	if err != nil {
 		logger.Error("Ошибка загрузки конфигурации клиента", slog.Any("cause", err))
@@ -34,34 +47,20 @@ func MonitorKeyboards() {
 	logger.Info("current clipboard ", slog.Any("data", string(clipboard.Read(clipboard.FmtText))))
 
 	subscribeEventsHK := hotkey.New(
-		[]hotkey.Modifier{
-			hotkey.ModCtrl,
-			hotkey.ModShift,
-		}, hotkey.KeyZ,
+		[]hotkey.Modifier{hotkey.ModCtrl, hotkey.ModShift},
+		hotkey.KeyZ,
 	)
-
 	unsubscribeEventsHK := hotkey.New(
-		[]hotkey.Modifier{
-			hotkey.ModCtrl,
-			hotkey.ModShift,
-		}, hotkey.KeyX,
+		[]hotkey.Modifier{hotkey.ModCtrl, hotkey.ModShift},
+		hotkey.KeyX,
 	)
 
-	err = subscribeEventsHK.Register()
-	if err != nil {
-		logger.Error(
-			"Не удалось зарегестрировать комбинацию клавиш подписи на события в папке пользователя",
-			slog.Any("cause", err),
-		)
+	if err = subscribeEventsHK.Register(); err != nil {
+		logger.Error("Не удалось зарегистрировать Ctrl+Shift+Z", slog.Any("cause", err))
 		return
 	}
-
-	err = unsubscribeEventsHK.Register()
-	if err != nil {
-		logger.Error(
-			"Не удалось зарегестрировать комбинацию клавиш отписки на события в папке пользователя",
-			slog.Any("cause", err),
-		)
+	if err = unsubscribeEventsHK.Register(); err != nil {
+		logger.Error("Не удалось зарегистрировать Ctrl+Shift+X", slog.Any("cause", err))
 		return
 	}
 
@@ -69,44 +68,80 @@ func MonitorKeyboards() {
 		slog.String("server_address", cfg.ServerAddress),
 		slog.String("machine_id", cfg.MachineID),
 	)
+	logger.Info("Управление: Ctrl+Shift+Z — включить мониторинг буфера и файлов; Ctrl+Shift+X — выключить")
 
 	cnctr := connector.NewClient(ctx, logger, cfg.ServerAddress)
 
-	client, err := client.New(logger, cfg.MachineID, cnctr)
+	cli, err := client.New(logger, cfg.MachineID, cnctr)
 	if err != nil {
-		logger.Error(
-			"Ошибка при настройке наблюдателя изменений",
-			slog.Any("cause", err),
-		)
+		logger.Error("Ошибка при настройке наблюдателя изменений", slog.Any("cause", err))
 		return
 	}
 
-	tempCTX, cancel := context.WithCancel(ctx)
-	defer cancel()
+	var (
+		monMu      sync.Mutex
+		monRunning bool
+		monCancel  context.CancelFunc = func() {}
+		monWg      sync.WaitGroup
+	)
 
-	go client.SubscribeUserFolderEvents(ctx)
-	go client.ManageBuffer(ctx)
-	go func(ctx context.Context) {
+	startMonitoring := func() {
+		monMu.Lock()
+		if monRunning {
+			monMu.Unlock()
+			logger.Info("Мониторинг уже запущен")
+			return
+		}
+		mctx, cancel := context.WithCancel(ctx)
+		monCancel = cancel
+		monRunning = true
+		monMu.Unlock()
+
+		monWg.Add(2)
+		go func() {
+			defer monWg.Done()
+			cli.ManageBuffer(mctx)
+		}()
+		go func() {
+			defer monWg.Done()
+			cli.SubscribeUserFolderEvents(mctx)
+		}()
+		logger.Info("Мониторинг буфера и файлов включён")
+	}
+
+	stopMonitoring := func() {
+		monMu.Lock()
+		if !monRunning {
+			monMu.Unlock()
+			logger.Info("Мониторинг уже остановлен")
+			return
+		}
+		monCancel()
+		monRunning = false
+		monMu.Unlock()
+		monWg.Wait()
+		logger.Info("Мониторинг буфера и файлов выключен")
+	}
+
+	go func() {
 		for {
 			select {
 			case <-subscribeEventsHK.Keydown():
-				client.SubscribeUserFolderEvents(ctx)
-				logger.Info("Subscribing for changes in homedir!")
+				startMonitoring()
 			case <-unsubscribeEventsHK.Keydown():
-				logger.Info("Unsubscribing for changes in homedir!")
-				cancel()
-				return
-			case <-ctx.Done():
-				return
+				stopMonitoring()
 			}
 		}
-	}(tempCTX)
+	}()
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	<-sigCh
+
+	stopMonitoring()
+	logger.Warn("ClipboardManager был остановлен")
 }
 
 func main() {
 	mainthread.Init(MonitorKeyboards)
-	chanExit := make(chan os.Signal, 1)
-	signal.Notify(chanExit, syscall.SIGTERM, syscall.SIGINT)
-	<-chanExit
-	log.Println("ClipboardManager был остановлен")
 }

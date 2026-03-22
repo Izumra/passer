@@ -265,77 +265,85 @@ func (s *Service) SubscribeUserFolderEvents(ctx context.Context) {
 			slog.Any("err", err))
 	}
 
-	for event := range s.watcher.Events() {
-		s.logger.Info(
-			"Файл изменен\n",
-			slog.String("EventPath", event.Path),
-		)
-
-		// Some editors save using atomic replace and/or may keep a file temporarily locked.
-		// Retry a few times instead of failing immediately.
-		var content []byte
-		var err error
-		for i := 0; i < 8; i++ {
-			content, err = os.ReadFile(event.Path)
-			if err == nil {
-				break
+	eventsCh := s.watcher.Events()
+	for {
+		select {
+		case <-ctx.Done():
+			s.logger.Info("Наблюдение за файлами остановлено")
+			return
+		case event, ok := <-eventsCh:
+			if !ok {
+				s.logger.Info("Канал событий файлов закрыт")
+				return
 			}
-			time.Sleep(120 * time.Millisecond)
-		}
-		if err != nil {
-			s.logger.Warn(
-				"Err reading changed file after retries",
-				slog.Any("cause", err),
+
+			s.logger.Info(
+				"Файл изменен\n",
 				slog.String("EventPath", event.Path),
 			)
-			continue
-		}
 
-		fileData := new(passer.FileChanges)
-		fileData.File = event.Path
-		fileData.Mashine = s.machine
-		fileData.Data = content
-
-		if stream == nil {
-			stream, err = server.SendHomeFilesChanges(ctx)
-			if err != nil {
-				s.logger.Error(
-					"Ошибка при подключении к серверу обработки изменений файлов",
-					slog.Any("err", err))
-			}
-			s.signalBufferReconnect()
-			continue
-		}
-
-		if err := stream.Send(fileData); err != nil {
-			s.logger.Error("Ошибка при отправке сообщения", slog.Any("err", err))
-			if err == io.EOF {
-				// Try to receive the server's response
-				if _, recvErr := stream.CloseAndRecv(); recvErr != nil {
-					s.logger.Error("Stream closed with error", slog.Any("recv_err", recvErr))
-				} else {
-					s.logger.Info("Server processed file")
+			// Some editors save using atomic replace and/or may keep a file temporarily locked.
+			// Retry a few times instead of failing immediately.
+			var content []byte
+			var readErr error
+			for i := 0; i < 8; i++ {
+				content, readErr = os.ReadFile(event.Path)
+				if readErr == nil {
+					break
 				}
+				time.Sleep(120 * time.Millisecond)
+			}
+			if readErr != nil {
+				s.logger.Warn(
+					"Err reading changed file after retries",
+					slog.Any("cause", readErr),
+					slog.String("EventPath", event.Path),
+				)
+				continue
 			}
 
-			stream, err = server.SendHomeFilesChanges(ctx)
-			if err != nil {
-				s.logger.Error(
-					"Ошибка при подключении к серверу обработки изменений файлов",
-					slog.Any("err", err))
-			}
-			s.signalBufferReconnect()
-		} else {
-			s.logger.Info(
-				"Sent file change",
-				slog.String("mashine", s.machine),
-				slog.String("file", event.Path),
-				slog.Int("bytes", len(content)),
-			)
-			// Trigger clipboard stream reconnect attempt (event-based, not timer-based).
-			s.signalBufferReconnect()
+			fileData := new(passer.FileChanges)
+			fileData.File = event.Path
+			fileData.Mashine = s.machine
+			fileData.Data = content
 
+			if stream == nil {
+				stream, err = server.SendHomeFilesChanges(ctx)
+				if err != nil {
+					s.logger.Error(
+						"Ошибка при подключении к серверу обработки изменений файлов",
+						slog.Any("err", err))
+				}
+				s.signalBufferReconnect()
+				continue
+			}
+
+			if sendErr := stream.Send(fileData); sendErr != nil {
+				s.logger.Error("Ошибка при отправке сообщения", slog.Any("err", sendErr))
+				if sendErr == io.EOF {
+					if _, recvErr := stream.CloseAndRecv(); recvErr != nil {
+						s.logger.Error("Stream closed with error", slog.Any("recv_err", recvErr))
+					} else {
+						s.logger.Info("Server processed file")
+					}
+				}
+
+				stream, err = server.SendHomeFilesChanges(ctx)
+				if err != nil {
+					s.logger.Error(
+						"Ошибка при подключении к серверу обработки изменений файлов",
+						slog.Any("err", err))
+				}
+				s.signalBufferReconnect()
+			} else {
+				s.logger.Info(
+					"Sent file change",
+					slog.String("mashine", s.machine),
+					slog.String("file", event.Path),
+					slog.Int("bytes", len(content)),
+				)
+				s.signalBufferReconnect()
+			}
 		}
-
 	}
 }
