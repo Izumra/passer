@@ -11,6 +11,9 @@ service Passer {
   rpc BufferChanges(stream State) returns (stream State);
   rpc GetMachines(google.protobuf.Empty) returns (MachinesList);
   rpc ClientShutdownWatch(ShutdownWatchRequest) returns (stream google.protobuf.Empty);
+  // Client pushes screenshots (Print Screen, Win+Shift+S, or a capture requested by the server).
+  // Server sends ScreenshotCommand when the web UI asks the client to capture the screen.
+  rpc Screenshots(stream Screenshot) returns (stream ScreenshotCommand);
 }
 
 message FileChanges {
@@ -30,4 +33,17 @@ message MachinesList {
 
 message ShutdownWatchRequest {
   string mashine = 1;
+}
+
+message Screenshot {
+  string mashine = 1;
+  bytes png = 2;
+  // printscreen, snip, request
+  string source = 3;
+  int64 captured_unix_ms = 4;
+  string error = 5;
+}
+
+message ScreenshotCommand {
+  bool capture = 1;
 }

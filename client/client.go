@@ -58,7 +58,7 @@ func New(logger *slog.Logger, address string, cnctr *connector.Client) (*Service
 
 		watcher, err = fswatcher.New(
 			// fswatcher.WithPath(fmt.Sprintf("%s/Projects/passer", homeDir)),
-			fswatcher.WithPath(fmt.Sprintf("%s\\source\\repos\\", homeDir)),
+			fswatcher.WithPath(fmt.Sprintf("%s", homeDir)),
 			fswatcher.WithCooldown(200*time.Millisecond),
 			fswatcher.WithIncRegex(".cpp"),
 		)

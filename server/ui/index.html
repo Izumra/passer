@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Passer — скриншоты</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #121417;
+      --card: #1c2128;
+      --line: #2c343d;
+      --text: #e7ecf1;
+      --muted: #9aa6b2;
+      --accent: #3d8bfd;
+      --ok: #7dcca0;
+      --danger: #f07178;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font: 15px/1.45 "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header, main { width: min(1100px, calc(100% - 32px)); margin: 0 auto; }
+    header { padding: 28px 0 8px; }
+    h1 { margin: 0 0 6px; font-size: 22px; font-weight: 650; }
+    p.lead { margin: 0; color: var(--muted); max-width: 68ch; }
+    .bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      margin: 22px 0;
+    }
+    button, .ghost {
+      border: 0;
+      border-radius: 8px;
+      padding: 9px 14px;
+      font: inherit;
+      cursor: pointer;
+      background: var(--accent);
+      color: white;
+    }
+    button.secondary { background: #2a3340; color: var(--text); }
+    button:disabled { opacity: 0.55; cursor: default; }
+    #status { color: var(--muted); min-height: 1.2em; }
+    #status.error { color: var(--danger); }
+    #status.ok { color: var(--ok); }
+    h2 { font-size: 16px; margin: 8px 0 12px; }
+    .machines { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 22px; }
+    .machine {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 8px 10px 8px 12px;
+    }
+    .machine code { font-size: 13px; }
+    .empty { color: var(--muted); }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 14px;
+      padding-bottom: 40px;
+    }
+    .shot {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .shot a { display: block; background: #000; }
+    .shot img { width: 100%; height: 170px; object-fit: cover; display: block; }
+    .meta { padding: 10px 12px 12px; }
+    .meta strong { display: block; font-weight: 650; }
+    .meta span { color: var(--muted); font-size: 13px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Скриншоты</h1>
+    <p class="lead">С сервера снимок делается кнопкой на этой странице. С клиента — той же кнопкой «Скриншот клиента» или клавишами Print Screen и Win+Shift+S на компьютере клиента. Win+Shift+S отправляет выделенную область, Print Screen — весь экран.</p>
+  </header>
+  <main>
+    <div class="bar">
+      <button id="server-shot" type="button">Скриншот сервера</button>
+      <button id="refresh" class="secondary" type="button">Обновить</button>
+      <div id="status"></div>
+    </div>
+    <h2>Клиенты онлайн</h2>
+    <div id="machines" class="machines"></div>
+    <h2>Последние снимки</h2>
+    <div id="shots" class="grid"></div>
+  </main>
+  <script>
+    const statusEl = document.getElementById("status");
+    const machinesEl = document.getElementById("machines");
+    const shotsEl = document.getElementById("shots");
+    const serverBtn = document.getElementById("server-shot");
+    let busy = false;
+    let machineKey = "";
+    let shotKey = "";
+
+    function setStatus(text, kind) {
+      statusEl.textContent = text || "";
+      statusEl.className = kind || "";
+    }
+
+    function el(tag, text, className) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text != null) node.textContent = text;
+      return node;
+    }
+
+    async function capture(target) {
+      if (busy) return;
+      busy = true;
+      serverBtn.disabled = true;
+      setStatus("Делаю скриншот…", "");
+      try {
+        const res = await fetch("/api/capture", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ target })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setStatus(data.error || "Не удалось сделать скриншот", "error");
+          return;
+        }
+        setStatus("Снимок получен", "ok");
+        shotKey = "";
+        await refresh();
+      } catch (err) {
+        setStatus("Нет связи с сервером", "error");
+      } finally {
+        busy = false;
+        serverBtn.disabled = !serverBtn.dataset.enabled;
+      }
+    }
+
+    function renderMachines(machines) {
+      const key = (machines || []).join("\n");
+      if (key === machineKey) return;
+      machineKey = key;
+      machinesEl.replaceChildren();
+      if (!machines || machines.length === 0) {
+        machinesEl.append(el("div", "Нет подключённых клиентов", "empty"));
+        return;
+      }
+      for (const id of machines) {
+        const row = el("div", null, "machine");
+        row.append(el("code", id));
+        const btn = el("button", "Скриншот клиента");
+        btn.type = "button";
+        btn.addEventListener("click", () => capture(id));
+        row.append(btn);
+        machinesEl.append(row);
+      }
+    }
+
+    function renderShots(shots) {
+      const key = (shots || []).map((s) => s.id).join("\n");
+      if (key === shotKey) return;
+      shotKey = key;
+      shotsEl.replaceChildren();
+      if (!shots || shots.length === 0) {
+        shotsEl.append(el("div", "Снимков пока нет", "empty"));
+        return;
+      }
+      for (const shot of shots) {
+        const card = el("div", null, "shot");
+        const link = document.createElement("a");
+        link.href = "/api/shots/" + encodeURIComponent(shot.id);
+        link.target = "_blank";
+        link.rel = "noopener";
+        const img = document.createElement("img");
+        img.alt = shot.sourceLabel || "скриншот";
+        img.src = link.href;
+        link.append(img);
+        const meta = el("div", null, "meta");
+        meta.append(el("strong", shot.sourceLabel || shot.source));
+        const when = shot.at ? new Date(shot.at).toLocaleString() : "";
+        meta.append(el("span", shot.machine + (when ? " · " + when : "")));
+        card.append(link, meta);
+        shotsEl.append(card);
+      }
+    }
+
+    async function refresh() {
+      const res = await fetch("/api/state", { cache: "no-store" });
+      if (!res.ok) {
+        setStatus("Не удалось загрузить состояние", "error");
+        return;
+      }
+      const data = await res.json();
+      serverBtn.dataset.enabled = data.serverCapture ? "1" : "";
+      serverBtn.disabled = busy || !data.serverCapture;
+      if (!data.serverCapture) {
+        serverBtn.title = "Сервер запущен не в Windows";
+      }
+      renderMachines(data.machines || []);
+      renderShots(data.shots || []);
+    }
+
+    serverBtn.addEventListener("click", () => capture("server"));
+    document.getElementById("refresh").addEventListener("click", () => {
+      machineKey = "";
+      shotKey = "";
+      refresh();
+    });
+    refresh();
+    setInterval(refresh, 2000);
+  </script>
+</body>
+</html>

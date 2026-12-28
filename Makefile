@@ -5,6 +5,7 @@ client_build:
 
 server_build:
 	CGO_ENABLED=0 go build -ldflags="-w -s" -o ./build/linux/server_test ./cmd/server/main.go
+	GOOS=windows GOARCH=amd64 go build -o ./build/windows/server_windows.exe ./cmd/server/main.go
 
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-w -s" -o ./build/linux/server_l_arm64 ./cmd/server/main.go
 

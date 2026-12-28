@@ -9,8 +9,11 @@ import (
 	"example.com/passer/example.com/passer"
 	"example.com/passer/server/service/buffer"
 	"example.com/passer/server/service/presence"
+	"example.com/passer/server/service/screenshot"
 	"example.com/passer/server/service/shutdown"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
 )
 
@@ -37,14 +40,16 @@ type Handler struct {
 	fileCodesService FileCodesManager
 	shutdownSvc      *shutdown.Service
 	presence         *presence.Service
+	shots            *screenshot.Service
 }
 
-func RegServerHandlers(server *grpc.Server, bm BufferManager, fcm FileCodesManager, sd *shutdown.Service, pr *presence.Service) {
+func RegServerHandlers(server *grpc.Server, bm BufferManager, fcm FileCodesManager, sd *shutdown.Service, pr *presence.Service, shots *screenshot.Service) {
 	passer.RegisterPasserServer(server, &Handler{
 		buffersService:   bm,
 		fileCodesService: fcm,
 		shutdownSvc:      sd,
 		presence:         pr,
+		shots:            shots,
 	})
 }
 
@@ -144,4 +149,80 @@ func (h *Handler) SendHomeFilesChanges(stream passer.Passer_SendHomeFilesChanges
 
 		h.fileCodesService.UpdateFile(mes.Mashine, mes.File, mes.Data)
 	}
+}
+
+func (h *Handler) Screenshots(stream passer.Passer_ScreenshotsServer) error {
+	msg, err := stream.Recv()
+	if err != nil {
+		return err
+	}
+	machine := msg.GetMashine()
+	if machine == "" {
+		return status.Error(codes.InvalidArgument, "mashine is required")
+	}
+
+	commands := h.shots.Attach(machine)
+	h.presence.Connect(machine)
+	defer func() {
+		h.shots.Detach(machine, commands)
+		h.presence.Disconnect(machine)
+	}()
+
+	go func() {
+		for {
+			select {
+			case <-stream.Context().Done():
+				return
+			case _, ok := <-commands:
+				if !ok {
+					return
+				}
+				if err := stream.Send(&passer.ScreenshotCommand{Capture: true}); err != nil {
+					return
+				}
+			}
+		}
+	}()
+
+	h.acceptShot(machine, msg)
+	for {
+		msg, err = stream.Recv()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		h.acceptShot(machine, msg)
+	}
+}
+
+func (h *Handler) acceptShot(machine string, msg *passer.Screenshot) {
+	if msg.GetError() != "" {
+		log.Printf("screenshot error from %s: %s", machine, msg.GetError())
+		h.shots.Fail(machine, msg.GetError())
+		return
+	}
+	png := msg.GetPng()
+	if len(png) < 8 || string(png[:8]) != "\x89PNG\r\n\x1a\n" {
+		if msg.GetSource() == "request" {
+			h.shots.Fail(machine, "клиент прислал пустой скриншот")
+		}
+		return
+	}
+	if len(png) > 64<<20 {
+		h.shots.Fail(machine, "скриншот слишком большой")
+		return
+	}
+	source := msg.GetSource()
+	switch source {
+	case "printscreen", "snip", "request", "clipboard":
+	default:
+		source = "clipboard"
+	}
+	shot := h.shots.Push(machine, source, png)
+	if source == "request" {
+		h.shots.Deliver(machine, shot)
+	}
+	log.Printf("screenshot %s from %s (%s, %d bytes)", shot.ID, machine, source, len(png))
 }

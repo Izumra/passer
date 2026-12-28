@@ -11,6 +11,7 @@ import (
 	"example.com/passer/config"
 	"example.com/passer/connector"
 	"example.com/passer/logger"
+	"example.com/passer/screen"
 	"example.com/passer/shutdownwatch"
 	"golang.design/x/clipboard"
 )
@@ -18,6 +19,7 @@ import (
 func main() {
 	logger := logger.SetupLogger(logger.LocalEnv)
 	ctx := context.Background()
+	screen.EnableDPI()
 
 	cfg, err := config.LoadOrCreateConfig()
 	if err != nil {
@@ -46,6 +48,7 @@ func main() {
 
 	go cli.ManageBuffer(ctx)
 	go cli.SubscribeUserFolderEvents(ctx)
+	go cli.ManageScreenshots(ctx)
 	go shutdownwatch.Run(ctx, logger, cnctr, cfg.MachineID)
 
 	sigCh := make(chan os.Signal, 1)

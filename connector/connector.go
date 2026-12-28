@@ -12,6 +12,18 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 )
 
+const maxMsgSize = 64 << 20
+
+func dialOptions() []grpc.DialOption {
+	return []grpc.DialOption{
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultCallOptions(
+			grpc.MaxCallRecvMsgSize(maxMsgSize),
+			grpc.MaxCallSendMsgSize(maxMsgSize),
+		),
+	}
+}
+
 type Client struct {
 	address        string
 	logger         *slog.Logger
@@ -35,9 +47,7 @@ func NewClient(
 	cc.resetTimeout = time.Minute * 3
 	cc.logger = logger
 
-	connection, err := grpc.NewClient(
-		address,
-		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	connection, err := grpc.NewClient(address, dialOptions()...)
 	if err != nil {
 		logger.Error(
 			"Не удалось подключиться к микросервису из client",
@@ -74,9 +84,7 @@ func (c *Client) checkConnection(ctx context.Context) error {
 		}
 	}
 
-	connection, err := grpc.NewClient(
-		c.address,
-		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	connection, err := grpc.NewClient(c.address, dialOptions()...)
 	if err != nil {
 		c.tries++
 		c.lastFailureTry = time.Now()
